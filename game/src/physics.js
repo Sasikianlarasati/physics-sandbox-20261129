@@ -49,7 +49,7 @@ export function makeJoint(kind, bodyA, bodyB, anchorA, anchorB) {
   const dy = (bodyB.y + (anchorB?.y || 0)) - (bodyA.y + (anchorA?.y || 0));
   return {
     id: nextJointId++,
-    kind, // 'rope' (max distance) | 'spring'
+    kind, // 'rope' (max distance) | 'spring' | 'beam' (fixed distance, both ways)
     a: bodyA, b: bodyB,
     ax: anchorA?.x || 0, ay: anchorA?.y || 0,
     bx: anchorB?.x || 0, by: anchorB?.y || 0,
@@ -233,6 +233,42 @@ function solveJoint(joint) {
       joint.b.vx -= dx * impulse * joint.b.invMass;
       joint.b.vy -= dy * impulse * joint.b.invMass;
     }
+  } else if (joint.kind === 'beam') {
+    // A beam holds its rest length both ways: it pulls when stretched
+    // and pushes when compressed, so a chain of beams reads as one
+    // stiff deck instead of a sagging rope.
+    const diff = dist - joint.rest;
+    const total = joint.a.invMass + joint.b.invMass;
+    if (total === 0) return;
+    const corr = diff * 0.5;
+    joint.a.x += dx * corr * (joint.a.invMass / total);
+    joint.a.y += dy * corr * (joint.a.invMass / total);
+    joint.b.x -= dx * corr * (joint.b.invMass / total);
+    joint.b.y -= dy * corr * (joint.b.invMass / total);
+    // Damp any relative velocity along the beam so it settles level.
+    const relVx = joint.b.vx - joint.a.vx, relVy = joint.b.vy - joint.a.vy;
+    const vn = relVx * dx + relVy * dy;
+    if (vn !== 0) {
+      const impulse = vn / total;
+      joint.a.vx += dx * impulse * joint.a.invMass;
+      joint.a.vy += dy * impulse * joint.a.invMass;
+      joint.b.vx -= dx * impulse * joint.b.invMass;
+      joint.b.vy -= dy * impulse * joint.b.invMass;
+    }
+    // A beam also welds the two bodies' angles: distance alone leaves
+    // each seam a hinge, and the deck folds plank by plank under its own
+    // weight. Ease the relative angle toward zero each solver pass and
+    // bleed off relative spin, so the weld settles instead of oscillating.
+    const totalI = joint.a.invInertia + joint.b.invInertia;
+    if (totalI > 0) {
+      const dAng = Math.atan2(Math.sin(joint.b.angle - joint.a.angle), Math.cos(joint.b.angle - joint.a.angle));
+      const wA = joint.a.invInertia / totalI, wB = joint.b.invInertia / totalI;
+      joint.a.angle += dAng * 0.05 * wA;
+      joint.b.angle -= dAng * 0.05 * wB;
+      const relSpin = joint.b.angVel - joint.a.angVel;
+      joint.a.angVel += relSpin * 0.1 * wA;
+      joint.b.angVel -= relSpin * 0.1 * wB;
+    }
   } else {
     // Spring: Hooke force toward the rest length, applied as velocity change.
     const stretch = dist - joint.rest;
@@ -258,6 +294,11 @@ export function stepPhysics(bodies, joints, gravity, wind, dt, events) {
       body.thrust -= dt;
       body.vy -= 1900 * dt; // rocket burn pushes up (net of gravity: climbs)
       body.vx += Math.sin(body.angle) * 400 * dt;
+      // Thrust-vectoring: while burning, the rocket steers itself back
+      // toward upright, so a launch climbs straight instead of veering
+      // sideways off the pad the moment it picks up a little tilt.
+      body.angVel += -body.angle * 6 * dt;
+      body.angVel *= 0.99;
       if (events) events.push({ type: 'flame', x: body.x, y: body.y + 30, speed: 0 });
     }
     // Gentle air drag so nothing accelerates forever.

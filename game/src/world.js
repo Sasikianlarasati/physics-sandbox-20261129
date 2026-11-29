@@ -124,30 +124,39 @@ export class ForgeWorld {
     this.clear();
     this.presetName = 'bridge';
     // Three stone towers rise from the ground; the plank deck rests on
-    // their tops, tied centre-to-centre with rope — a beam bridge over a
-    // real drop, so a weak build visibly falls.
+    // their tops, tied end to end with stiff beam joints — a beam bridge
+    // over a real drop, so a weak build visibly falls. The planks tile
+    // edge to edge (74 wide on a 75 spacing) so neighbours never overlap
+    // and the collision solver never pries the deck apart.
     const deckY = 466;
+    const towers = [];
     for (const px of [340, 640, 940]) {
       const tower = this.addBody({ shape: 'box', x: px, y: deckY + 90, w: 30, h: 180, material: 'stone', static: true });
-      if (tower) tower.color = '#8a7a63';
+      if (tower) { tower.color = '#8a7a63'; towers.push(tower); }
     }
     let prev = null;
-    const firstX = 340, spacing = 75, count = 9;
+    const firstX = 340, spacing = 75, count = 9, plankW = 74;
     for (let i = 0; i < count; i += 1) {
       const x = firstX + i * spacing;
-      const plank = this.addBody({ shape: 'box', x, y: deckY - 7, w: 110, h: 14, material: 'wood' });
+      const plank = this.addBody({ shape: 'box', x, y: deckY - 7, w: plankW, h: 14, material: 'wood' });
       if (!plank) break;
       this.presetBodies.push(plank);
       if (prev) {
-        const joint = this.addJoint('rope', prev, plank, { x: 0, y: 0 }, { x: 0, y: 0 });
-        if (joint) joint.rest = spacing * 0.9; // pulled slightly tight: less sag
+        // Tie each plank to the next at TWO points — top corners and
+        // bottom corners — so the seam cannot hinge: one beam alone is
+        // still a hinge chain and the deck folds, two beams 14 px apart
+        // make it a rigid truss that holds its line.
+        this.addJoint('beam', prev, plank, { x: plankW / 2, y: -7 }, { x: -plankW / 2, y: -7 });
+        this.addJoint('beam', prev, plank, { x: plankW / 2, y: 7 }, { x: -plankW / 2, y: 7 });
       }
       prev = plank;
     }
-    if (this.presetBodies.length > 0) {
-      this.addJoint('rope', this.presetBodies[0], this.bodies.find((b) => b.static && b.x === 340), { x: 0, y: 0 }, { x: 0, y: -80 });
-      this.addJoint('rope', this.presetBodies[this.presetBodies.length - 1], this.bodies.find((b) => b.static && b.x === 940), { x: 0, y: 0 }, { x: 0, y: -80 });
-    }
+    // Pin the deck's outer ends to the two end towers: held at both ends
+    // and resting on the middle tower, a proper beam bridge.
+    const first = this.presetBodies[0];
+    const last = this.presetBodies[this.presetBodies.length - 1];
+    if (first && towers[0]) this.addJoint('beam', first, towers[0], { x: -plankW / 2, y: 0 }, { x: 0, y: -90 });
+    if (last && towers[2]) this.addJoint('beam', last, towers[2], { x: plankW / 2, y: 0 }, { x: 0, y: -90 });
     return this.presetBodies.length;
   }
 
